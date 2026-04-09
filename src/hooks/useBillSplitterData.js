@@ -14,6 +14,13 @@ function attachProfiles(items, profileLookup, key = 'user_id') {
   }))
 }
 
+function isDuplicateGroupMemberError(error) {
+  return (
+    error?.code === '23505' ||
+    error?.message?.includes('group_members_group_id_user_id_key')
+  )
+}
+
 export function useBillSplitterData(user) {
   const [groups, setGroups] = useState([])
   const [loading, setLoading] = useState(true)
@@ -322,6 +329,21 @@ export function useBillSplitterData(user) {
         )
       }
 
+      const { data: existingMember, error: existingMemberError } = await supabase
+        .from('group_members')
+        .select('user_id')
+        .eq('group_id', groupId)
+        .eq('user_id', profile.id)
+        .maybeSingle()
+
+      if (existingMemberError) {
+        throw new Error('Unable to invite user right now.')
+      }
+
+      if (existingMember) {
+        throw new Error('User already in group')
+      }
+
       const { error } = await supabase.from('group_members').insert({
         group_id: groupId,
         user_id: profile.id,
@@ -329,7 +351,11 @@ export function useBillSplitterData(user) {
       })
 
       if (error) {
-        throw error
+        if (isDuplicateGroupMemberError(error)) {
+          throw new Error('User already in group')
+        }
+
+        throw new Error('Unable to invite user right now.')
       }
 
       await refreshData({ silent: true, reason: `Invited ${profile.email}.` })
